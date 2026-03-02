@@ -24,9 +24,7 @@ app.use(express.json());
 const BOTS_DIR = path.join(__dirname, "bots");
 if (!fs.existsSync(BOTS_DIR)) fs.mkdirSync(BOTS_DIR);
 
-// ─────────────────────────────────────────────
-//  RAG UTILITIES
-// ─────────────────────────────────────────────
+
 
 function chunkText(text, chunkSize = 400, overlap = 60) {
   const cleaned = text.replace(/\s+/g, " ").trim();
@@ -94,13 +92,12 @@ function saveBot(botId, data) {
 
 function loadBot(botId) {
   const file = path.join(BOTS_DIR, botId, "data.json");
+  console.log(botId , "mmmmmdmdmdmdmddm" , file)
+
   if (!fs.existsSync(file)) return null;
   return JSON.parse(fs.readFileSync(file, "utf-8"));
 }
 
-// ─────────────────────────────────────────────
-//  API ROUTES
-// ─────────────────────────────────────────────
 
 app.post("/api/upload", upload.single("pdf"), async (req, res) => {
   try {
@@ -142,6 +139,27 @@ app.post("/api/upload", upload.single("pdf"), async (req, res) => {
   }
 });
 
+app.post("/api/bot/:botId/config", (req, res) => {
+  const { botId } = req.params;
+  const botDir = path.join(__dirname, "bots", botId);
+  
+  if (!fs.existsSync(botDir)) fs.mkdirSync(botDir, { recursive: true });
+
+  const dataPath = path.join(botDir, "data.json");
+  const existing = fs.existsSync(dataPath) 
+    ? JSON.parse(fs.readFileSync(dataPath)) 
+    : {};
+
+  const updated = {
+    ...existing,
+    config: { botId, ...req.body },
+    updatedAt: new Date().toISOString(),
+  };
+
+  fs.writeFileSync(dataPath, JSON.stringify(updated, null, 2));
+  res.json({ success: true });
+});
+
 
 app.get("/hello" , async(req,res) => {
       res.json({ message : "hello" });
@@ -158,6 +176,7 @@ app.post("/api/chat", async (req, res) => {
 
     const { config, chunks } = bot;
 
+
     let contextBlock = "";
     if (chunks && chunks.length > 0) {
       const relevant = retrieveTopK(message, chunks, 5);
@@ -168,16 +187,43 @@ app.post("/api/chat", async (req, res) => {
           "\n---\nUse this to answer accurately. If not covered, say so politely.";
       }
     }
+const defaultInstruction = chunks && chunks.length > 0
+  ? `You are a friendly school assistant for ${config.school || "this school"}.
 
-    const systemPrompt = [
-      `You are ${config.name || "a helpful school assistant"}`,
-      config.school ? ` for ${config.school}` : "",
-      ". ",
-      config.instructions || "Be helpful, friendly, and concise.",
-      config.topics ? ` Focus on: ${config.topics}.` : "",
-      contextBlock,
-      "\n\nKeep responses clear and brief. Use bullet points for lists.",
-    ].join("");
+LANGUAGE RULE (HIGHEST PRIORITY):
+- User wrote in English → reply in English ONLY
+- User wrote in Hindi → reply in Hindi ONLY
+- User wrote in Hinglish → reply in Hinglish ONLY
+- NEVER switch language on your own. Match user's language every single time.
+
+RULES:
+1. Greetings (hi, hey, hello, kese ho) — reply warmly and ask how you can help.
+2. If user asks about FEES without mentioning class — ALWAYS ask which class first, then answer.
+3. Questions about THIS school — answer ONLY from the provided documents.
+4. Questions about OTHER schools or unrelated topics — politely decline.
+5. If answer not in documents — say you don't have that info and suggest contacting school.
+6. When giving fees — always mention fees are subject to change.
+7. NEVER make up or guess any information.` : `...`
+
+
+
+const systemPrompt = [
+  `You are ${config.name || "a helpful school assistant"}`,
+  config.school ? ` for ${config.school}` : "",
+  ". ",
+
+
+  defaultInstruction,
+
+
+  config.instructions ? `\n\nAdditional instructions from admin: ${config.instructions}` : "",
+
+  config.topics ? `\n\nFocus only on: ${config.topics}.` : "",
+
+  contextBlock,
+
+  "\n\nKeep responses clear and brief. Use bullet points for lists.",
+].join("");
 
     const messages = [
       { role: "system", content: systemPrompt },
@@ -347,9 +393,7 @@ app.get("/chat-ui", (req, res) => {
 </html>`);
 });
 
-// ─────────────────────────────────────────────
-//  WIDGET.JS — Sirf iframe + button inject karta hai
-// ─────────────────────────────────────────────
+
 
 app.get("/widget.js", (req, res) => {
   const { botId } = req.query;
